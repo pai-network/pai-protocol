@@ -1,0 +1,53 @@
+# Open questions: PAI Protocol v0.1
+
+Items marked *(proposed)* have a value in the draft that still needs a final OK.
+
+## Data model (chapters 3–4)
+- **Faster erasure from backups.** v0.1 rotates backups so that forgotten content is gone within 30 days. Per-backup keys that can be destroyed would make erasure immediate. Is that worth the extra complexity?
+- **Registered slots.** v0.1 has 7. Which others do devices need on day one (for example `device.context#activity`, or a home or work place in a coarse form)?
+- **Recommended subcategories.** Are the lists in §4.2 enough to prevent sprawl?
+- **Content classifier.** What reference rules or model should nodes use to catch sensitive content filed in the wrong category? The conformance corpus needs one.
+- **Maker registry.** Who runs it, what a maker id looks like, how makers register (§4.5, §11).
+- **Taxonomy alignment.** Should the categories align with any external vocabulary effort, such as a W3C community group?
+
+## Architecture and identity (chapters 2, 7)
+- **Identity key compromise.** If the recovery key leaks, v0.1 has no way to rotate the identity key short of starting a new identity and pairing everything again (§7.6). Should a later version add identity-key rotation, for example a rotation statement signed by the old key that devices accept within a grace period?
+- **Device categories.** Is the list in §7.4 complete enough for day one?
+- **Audit log retention.** *(proposed: at least 90 days, §6.7)*
+- **Device Passport.** Certificate format and chain: maker root keys, how the stewards list them. Optional in v0.1; required for certification from 2027.05.
+- **Multi-person memory** (households, teams). Not in v0.1.
+
+## Inbox and relay (chapter 8)
+- **Timing and network metadata.** Relays can see when an address talks to an inbox. Should a later version add cover traffic, batching delays, or relaying over an anonymity network?
+- **Several relays per user.** v0.1 keeps all of a user's inboxes on one relay. Is federation across relays worth it later?
+- **Relay operator standards.** Minimum standards for relay operators (logging, retention, audits). The foundation site lists this as a proposal.
+
+## Write validation (chapter 9)
+- **Baseline detector lists.** The exact phrase lists and patterns for the risk rules and the sensitivity classifier, in English and Chinese, are to be published with the conformance corpus (chapter 12). Should other languages be required in v0.1?
+
+## Remote access (Full profile)
+- **Tunnel specification.** How the relay tunnels remote MCP connections to a home node without terminating TLS. v0.1 names the path but doesn't specify it.
+- **Certificates for tunneled nodes.** A tunneled node needs a publicly trusted certificate that the relay cannot obtain for itself. Options: ACME DNS-01 plus Certificate Transparency monitoring by the node, and a Public Suffix List entry for the relay domain (to avoid per-domain issuance limits).
+- **Authorization server.** It runs on the home node and its consent page opens through the tunnel. Token lifetimes, refresh while the node is offline, and how scopes map onto grant ceilings (§6.8) are open.
+
+## Agents (chapters 5, Skill)
+- **Client keys on shared machines.** A local client key in a config file can be read by other software on the same machine. Does a node need OS-level process checks?
+- **Elicitation support.** Which clients support MCP elicitation, so pending memories can be confirmed inside the conversation?
+- **Stateless MCP (2026-07-28).** MCP no longer has protocol-level sessions. Should the node remember "profile already loaded in this conversation", or leave that to the Skill?
+- **Clients without Skill support.** Are rules in tool descriptions enough? Needs beta data.
+
+## Versioning and conformance (chapters 11–12)
+- **PAI domain.** `_meta` keys in MCP discovery need a reverse-DNS namespace that PAI controls. The draft uses `com.example.pai/protocol` as a placeholder (§11.1).
+- **Maker id registration.** The format, the process through the foundation, and dispute handling (§4.5, §11.5).
+- **Behavior test harness.** The access, forgetting, inbox, pairing and portability tests (§12.2) need a harness. It should ship with the reference node and relay.
+- **Full node certification.** Not possible until the tunnel is specified.
+- **PAI Compatible mark.** Usage rules and trademark registration, for the foundation.
+
+## Skill (Appendix B)
+- **Saving without being asked.** The Skill tells agents to save durable facts without waiting to be asked. Beta data should show whether users want this, and how often agents save the wrong things.
+
+## Product inputs
+- **First partner device's write volume.** Expected writes per day, and in which categories. This sets write-check thresholds.
+
+## Repository
+- **LICENSE file.** Add the full Apache-2.0 text.
