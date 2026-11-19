@@ -9,7 +9,7 @@ Reads the hand-written schemas (memory, slots, grant, identity) and writes:
   model's function calling accepts them. The node enforces anything they
   cannot express, and reports it as invalid_argument.
 - Output schemas are self-contained: every $ref points into their own $defs.
-  Each one is oneOf [success, toolError].
+  Each one has an object-typed root and is oneOf [success, toolError].
 
 Standard library only. Run: python3 scripts/build_tools.py
 """
@@ -502,8 +502,10 @@ def main():
         input_schema = deref(t["input"], "memory.schema.json")
         assert not has_combinator(input_schema), t["name"] + " input uses $ref or combinators"
         success = t["output"]
-        output_schema = bundle({"oneOf": [success, loc("toolError")]} if "oneOf" not in success
-                               else {"oneOf": success["oneOf"] + [loc("toolError")]})
+        # An object-typed root (both branches are objects) keeps the definition valid, unwrapped,
+        # in MCP revisions before 2026-07-28, which require outputSchema.type to be "object".
+        output_schema = bundle({"type": "object", "oneOf": [success, loc("toolError")]} if "oneOf" not in success
+                               else {"type": "object", "oneOf": success["oneOf"] + [loc("toolError")]})
         definition = {
             "name": t["name"],
             "title": t["title"],

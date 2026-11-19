@@ -46,6 +46,16 @@ Items marked *(proposed)* have a value in the draft that still needs a final OK.
 ## Skill (Appendix B)
 - **Saving without being asked.** The Skill tells agents to save durable facts without waiting to be asked. Beta data should show whether users want this, and how often agents save the wrong things.
 
+## From the reference node
+- **Its question list.** The reference node keeps a list of 55 spec questions in `node/SPEC-QUESTIONS.md`, built against commit `a572425`. These items are now settled in the spec:
+  - A1: object-typed output roots;
+  - D1: the cipher for sealed exports and pairing drops;
+  - F1: which recovery-key bytes are hashed;
+  - F2: backup framing;
+  - F3: the backup archive schema.
+- **Still open:** everything else on the list, including D2 (what a trusted import auto-accepts) and F4–F10 (backup-key custody, waiting proposals in backups, restored agents, and more).
+- **Waiting proposals in backups.** Their reasons, and pending forget requests, still travel in `ext` for now (F5).
+
 ## Product inputs
 - **First partner device's write volume.** Expected writes per day, and in which categories. This sets write-check thresholds.
 

@@ -331,6 +331,88 @@ results += [
   check("export: backup header with bad fingerprint", EX, {"format": "pai-backup", "v": "0.1", "fp": "short", "created_at": TS}, False),
 ]
 
+# ---- Backup archive (10.3) and tool output roots (5.2.3) ----
+BA = "backup-archive.schema.json"
+ARCH = {"format": "pai-backup-archive", "v": "0.1", "created_at": TS, "user_id": "usr_8K2QX4N6R8T1W3Y5", "memories": [OWNER, m(status="pending"), m(status="quarantined")],
+        "principals": [{"id": "agt_" + ulid("A"), "kind": "agent", "name": "Desktop assistant", "always_ask": False, "confirm_in_conversation": True, "created_at": TS},
+                       {"id": DEV, "kind": "device", "name": "AI glasses", "device_category": "ai_glasses", "maker": "Example Maker", "model": "Model A",
+                        "sign_pk": PK, "enc_pk": PK2, "inbox": "ibx_" + ulid("Q"), "created_at": TS}],
+        "grants": [GRANT], "streams": [{"principal": DEV, "uplink_last": 41, "downlink_last": 12, "downlink_acked": 10}],
+        "node_cert": CERT, "audit": [{"at": TS, "principal": "user", "action": "owner.approve", "memory_ids": [MID], "outcome": "accepted"}],
+        "settings": {}, "ext": {"pai-node": {"state_version": 1}}}
+print()
+results += [
+  check("A1: every tool output schema has an object root", R, OWNER, True) and all(t["outputSchema"].get("type") == "object" for t in TOOLS.values()),
+  check("archive: full example", BA, ARCH, True),
+  check("archive: no node certificate yet", BA, x(ARCH, node_cert=None, streams=[]), True),
+  check("archive: node_cert missing", BA, x(ARCH, node_cert=...), False),
+  check("archive: agent with a public key", BA, x(ARCH, principals=[{"id": "agt_" + ulid("A"), "kind": "agent", "name": "x", "sign_pk": PK, "created_at": TS}]), False),
+  check("archive: device without inbox", BA, x(ARCH, principals=[{"id": DEV, "kind": "device", "name": "x", "device_category": "ai_glasses", "sign_pk": PK, "enc_pk": PK2, "created_at": TS}]), False),
+  check("archive: client key hash field", BA, x(ARCH, principals=[{"id": "agt_" + ulid("A"), "kind": "agent", "name": "x", "client_key_hash": "abc", "created_at": TS}]), False),
+  check("archive: implementation data outside ext", BA, x(ARCH, node_state={}), False),
+  check("archive: bad ext key", BA, x(ARCH, ext={"Pai Node!": {}}), False),
+  check("archive: audit entry with content", BA, x(ARCH, audit=[{"at": TS, "principal": "user", "action": "memory_propose", "memory_ids": [], "outcome": "accepted", "content": "x"}]), False),
+]
+
+# ---- Crypto vectors (7.2, 8.2, 10.1, 10.3): everything the standard library can compute ----
+import hashlib, struct, base64
+VEC = SCHEMA_DIR.parent / "conformance" / "crypto-vectors.json"
+B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+def b32enc(b):
+    bits = "".join(f"{x:08b}" for x in b); bits += "0" * (-len(bits) % 5)
+    return "".join(B32[int(bits[i:i + 5], 2)] for i in range(0, len(bits), 5))
+def b32dec(text):
+    t = text.upper().replace("-", "").replace(" ", "").replace("O", "0").replace("I", "1").replace("L", "1")
+    bits = "".join(f"{B32.index(ch):05b}" for ch in t)
+    return bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits) - len(bits) % 8, 8))
+def gh(data, n): return hashlib.blake2b(data, digest_size=n).digest()
+def kdf(sub, key): return hashlib.blake2b(b"", digest_size=32, key=key, salt=struct.pack("<Q", sub) + bytes(8), person=b"PAIRECOV" + bytes(8)).digest()
+def unb64u(t): return base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
+if VEC.exists():
+    vec = json.loads(VEC.read_text())
+    rk, sx, dr, bk = vec["recovery_key"], vec["sealed_export"], vec["pairing_drop"], vec["backup"]
+    raw = bytes.fromhex(rk["recovery_key_hex"])
+    master = gh(raw, 32)
+    pk = bytes.fromhex(rk["identity_public_key_hex"])
+    fp = b32enc(gh(pk, 32)[:10])
+    code = dr["code_bytes"].encode()
+    lookup = b32enc(gh(b"PAI-DROP-ID" + code, 16))
+    body = unb64u(dr["body_b64u"])
+    invite = json.loads(dr["plaintext"])
+    f = unb64u(bk["file_b64u"])
+    nl = f.index(b"\n")
+    header = json.loads(f[:nl])
+    at, final_ok = nl + 1 + 24, False
+    while at < len(f):
+        n = struct.unpack(">I", f[at:at + 4])[0]; at += 4 + n
+        if n > 65553: break
+    final_ok = at == len(f)
+    vector_checks = [
+      ("F1: 20 bytes display as the shown key", "-".join(b32enc(raw)[i:i + 4] for i in range(0, 32, 4)) == rk["recovery_key_shown"]),
+      ("F1: shown key decodes back to the 20 bytes (typed lowercase)", b32dec(rk["recovery_key_shown"].lower()) == raw),
+      ("F1: master = BLAKE2b-256 over the 20 bytes", master.hex() == rk["master_hex"]),
+      ("F1: master is not computed over the characters", gh(rk["recovery_key_shown"].replace("-", "").encode(), 32).hex() != rk["master_hex"]),
+      ("F1: identity seed = crypto_kdf subkey 1", kdf(1, master).hex() == rk["identity_seed_hex"]),
+      ("F1: backup key = crypto_kdf subkey 2", kdf(2, master).hex() == rk["backup_key_hex"]),
+      ("F1: fingerprint and user id from the public key", fp == rk["fingerprint"] and rk["user_id"] == "usr_" + fp),
+      ("F1: public key encodings agree", unb64u(rk["identity_public_key_b64u"]) == pk),
+      ("D1: drop lookup id", lookup == dr["lookup_id"] and len(lookup) == 26),
+      ("D1: drop key and invitation secret", gh(b"PAI-DROP-KEY" + code, 32).hex() == dr["drop_key_hex"] and gh(b"PAI-PAIR-SECRET" + code, 32) == unb64u(dr["invitation_secret_b64u"])),
+      ("D1: drop body = nonce || AEAD ciphertext (+16 tag)", body[:24].hex() == dr["nonce_hex"] and len(body) == 24 + len(dr["plaintext"].encode()) + 16),
+      ("D1: drop additional data", dr["additional_data"] == "pai-drop/0.1" + dr["lookup_id"]),
+      ("D1: invitation is a valid pair_invite with the derived secret", not errors(resolve("identity.schema.json#/$defs/pairInvite", "identity.schema.json")[0], invite, "identity.schema.json") and invite["secret"] == dr["invitation_secret_b64u"]),
+      ("D1: sealed export file is schema-valid", not errors(resolve("export.schema.json", "export.schema.json")[0], sx["file"], "export.schema.json")),
+      ("D1: sealed export plaintext is a valid export", not errors(resolve("export.schema.json", "export.schema.json")[0], json.loads(sx["plaintext"]), "export.schema.json")),
+      ("D1: sealed export nonce, salt, AD and ciphertext length", sx["file"]["nonce"] == base64.urlsafe_b64encode(bytes.fromhex(sx["nonce_hex"])).decode().rstrip("=") and unb64u(sx["file"]["kdf"]["salt"]).hex() == sx["salt_hex"] and sx["additional_data"] == "pai-export-sealed/0.1" and len(unb64u(sx["file"]["ct"])) == len(sx["plaintext"].encode()) + 16),
+      ("F2: backup starts with the header line and a newline", f[:nl].decode() == bk["header_line"] and not errors(resolve("export.schema.json#/$defs/backupHeader", "export.schema.json")[0], header, "export.schema.json")),
+      ("F2: chunks are length-prefixed and end exactly at the end of the file", final_ok),
+      ("F2: backup key matches the recovery key vector", bk["backup_key_hex"] == rk["backup_key_hex"]),
+      ("F3: archive is schema-valid and matches its header", not errors(resolve("backup-archive.schema.json", "backup-archive.schema.json")[0], bk["archive"], "backup-archive.schema.json") and bk["archive"]["created_at"] == header["created_at"] and bk["archive"]["user_id"] == "usr_" + header["fp"]),
+    ]
+    for label, ok in vector_checks:
+        print(("PASS" if ok else "FAIL"), "|", label)
+        results.append(ok)
+
 # ---- Conformance corpus (chapter 12) ----
 CORPUS = SCHEMA_DIR.parent / "conformance" / "write-validation-corpus.json"
 if CORPUS.exists():

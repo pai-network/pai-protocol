@@ -28,7 +28,7 @@ One memory layer for AI hardware from every maker. The user owns it, and any AI 
 | [`schemas/tools/`](schemas/tools/) | The six MCP tool definitions, ready to serve |
 | [`scripts/`](scripts/) | `build_tools.py` regenerates `schemas/tools/`; `check_schemas.py` runs the schema self-tests |
 | [`skill/pai-memory/SKILL.md`](skill/pai-memory/SKILL.md) | The standard Skill |
-| [`conformance/`](conformance/) | Conformance data: the starter write-validation corpus (English and Chinese) |
+| [`conformance/`](conformance/) | Conformance data: the starter write-validation corpus (English and Chinese), and crypto test vectors |
 | [`OPEN-QUESTIONS.md`](OPEN-QUESTIONS.md) | Questions still open for v0.1 |
 
 ## The six tools
