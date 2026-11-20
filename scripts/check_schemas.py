@@ -204,6 +204,13 @@ results += [
   check("propose output: unknown reason", o("memory_propose"), {"id": MID, "status": "accepted", "reasons": ["vibes"], "message": "x"}, False),
   check("forget output", o("memory_forget"), {"id": MID, "status": "forgotten", "reasons": ["own_memory"], "message": "Forgotten on every device.", "devices_notified": 3}, True),
   check("forget output: waits for owner", o("memory_forget"), {"id": MID, "status": "pending", "reasons": ["needs_owner"], "message": "The user will be asked to confirm."}, True),
+  check("H17: propose output queued by a bridge", o("memory_propose"), {"status": "pending", "reasons": ["queued"], "message": "Sent to your PAI. It will be checked there.", "ref": "msg_" + "P" * 26}, True),
+  check("H17: queued proposal without ref", o("memory_propose"), {"status": "pending", "reasons": ["queued"], "message": "x"}, False),
+  check("H17: queued proposal with a memory id", o("memory_propose"), {"id": MID, "status": "pending", "reasons": ["queued"], "message": "x", "ref": "msg_" + "P" * 26}, False),
+  check("H17: queued proposal that claims accepted", o("memory_propose"), {"status": "accepted", "reasons": ["queued"], "message": "x", "ref": "msg_" + "P" * 26}, False),
+  check("H17: forget output queued by a bridge", o("memory_forget"), {"id": MID, "status": "pending", "reasons": ["queued"], "message": "Sent to your PAI."}, True),
+  check("H17: search output from a bridge cache", o("memory_search"), {"notice": NOTICE, "items": [{"score": 0.82, "memory": AGENT}], "more": False, "synced_at": "2026-12-01T07:40:00+08:00"}, True),
+  check("H17: synced_at must be a timestamp", o("memory_profile"), {"notice": NOTICE, "summary": "", "items": [], "more": False, "synced_at": "yesterday"}, False),
   check("categories output", o("memory_categories"), {
       "grants": [{"category": "preference.*", "actions": ["read", "propose"], "max_sensitivity": "medium", "auto_accept": True},
                  {"category": "schedule.today", "actions": ["read"], "max_sensitivity": "medium"}],
@@ -237,7 +244,7 @@ REQ = {"type": "pair_request", "v": "0.1", "kind": "device", "device_category": 
        "name": "AI glasses", "sign_pk": PK, "enc_pk": PK2, "inbox": "ibx_" + ulid("Q"),
        "requested": [{"category": "schedule.*", "actions": ["read"]}, {"category": "schedule.today", "actions": ["propose"]}],
        "passport": None, "mac": SEC, "sig": SIG}
-CONFIRM = {"type": "pair_confirm", "v": "0.1", "device_id": "dev_" + ulid("J"), "node_cert": CERT,
+CONFIRM = {"type": "pair_confirm", "v": "0.1", "device_id": "dev_" + ulid("J"), "request": SEC, "node_cert": CERT,
            "grants": [{"category": "schedule.*", "actions": ["read"], "max_sensitivity": "medium"}], "issued_at": TS, "sig": SIG}
 def x(base, **kw):
     d = copy.deepcopy(base)
@@ -268,6 +275,8 @@ results += [
   check("identity: node certificate with short key", ID, x(CERT, node_enc_pk="A" * 42), False),
   check("identity: invitation", ID, INVITE, True),
   check("identity: invitation over http", ID, x(INVITE, relay="http://relay.example"), False),
+  check("H15: invitation naming a loopback test relay", ID, x(INVITE, relay="http://127.0.0.1:8787"), True),
+  check("H15: plain http on a LAN address", ID, x(INVITE, relay="http://192.168.1.5:8787"), False),
   check("identity: invitation with lowercase fingerprint", ID, x(INVITE, fp="8k2qx4n6r8t1w3y5"), False),
   check("identity: pairing request", ID, REQ, True),
   check("identity: pairing request from a maker cloud", ID, x(REQ, kind="cloud", name="AI glasses cloud"), True),
@@ -276,7 +285,10 @@ results += [
   check("identity: pairing request asking for 'write'", ID, x(REQ, requested=[{"category": "schedule.*", "actions": ["write"]}]), False),
   check("identity: pairing confirmation", ID, CONFIRM, True),
   check("identity: confirmation with unsigned node cert", ID, x(CONFIRM, node_cert=x(CERT, sig=...)), False),
-  check("identity: pairing decline", ID, {"type": "pair_decline", "v": "0.1", "issued_at": TS, "sig": SIG}, True),
+  check("H7: confirmation without the request hash", ID, x(CONFIRM, request=...), False),
+  check("H6: pairing decline with mac and request hash", ID, {"type": "pair_decline", "v": "0.1", "request": SEC, "issued_at": TS, "mac": SEC}, True),
+  check("H6: pairing decline signed instead of mac'd", ID, {"type": "pair_decline", "v": "0.1", "request": SEC, "issued_at": TS, "sig": SIG}, False),
+  check("H6: pairing decline without the request hash", ID, {"type": "pair_decline", "v": "0.1", "issued_at": TS, "mac": SEC}, False),
   check("identity: key update", ID, {"type": "key_update", "v": "0.1", "device_id": "dev_" + ulid("J"), "sign_pk": PK2, "enc_pk": PK, "issued_at": TS, "sig_old": SIG, "sig_new": SIG}, True),
   check("identity: key update without new signature", ID, {"type": "key_update", "v": "0.1", "device_id": "dev_" + ulid("J"), "sign_pk": PK2, "enc_pk": PK, "issued_at": TS, "sig_old": SIG}, False),
   check("identity: wrong version", ID, x(CERT, v="0.2"), False),
@@ -306,6 +318,8 @@ results += [
   check("inbox: resync with a body", IB, msg("resync", {"from": 3}), False),
   check("inbox: result", IB, msg("result", {"ref": "msg_" + ulid("Q"), "results": [PROPOSE_OK, FORGET_PENDING, ERR]}, frm="node", to=DEV), True),
   check("inbox: result with unknown status", IB, msg("result", {"ref": "msg_" + ulid("Q"), "results": [dict(PROPOSE_OK, status="maybe")]}, frm="node", to=DEV), False),
+  check("H17: a node never answers 'queued'", IB, msg("result", {"ref": "msg_" + ulid("Q"), "results": [{"status": "pending", "reasons": ["queued"], "message": "x", "ref": "msg_" + ulid("Q")}]}, frm="node", to=DEV), False),
+  check("H17: nor a queued forget", IB, msg("result", {"ref": "msg_" + ulid("Q"), "results": [{"id": "mem_" + ulid("K"), "status": "pending", "reasons": ["queued"], "message": "x"}]}, frm="node", to=DEV), False),
   check("inbox: downlink sent by a device", IB, msg("result", {"ref": "msg_" + ulid("Q"), "results": [PROPOSE_OK]}), False),
   check("inbox: upsert", IB, msg("upsert", {"memories": [AGENT]}, frm="node", to=DEV), True),
   check("inbox: upsert in owner view", IB, msg("upsert", {"memories": [OWNER]}, frm="node", to=DEV), False),
@@ -355,7 +369,7 @@ results += [
 ]
 
 # ---- Crypto vectors (7.2, 8.2, 10.1, 10.3): everything the standard library can compute ----
-import hashlib, struct, base64
+import hashlib, hmac, struct, base64
 VEC = SCHEMA_DIR.parent / "conformance" / "crypto-vectors.json"
 B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 def b32enc(b):
@@ -376,7 +390,12 @@ if VEC.exists():
     pk = bytes.fromhex(rk["identity_public_key_hex"])
     fp = b32enc(gh(pk, 32)[:10])
     code = dr["code_bytes"].encode()
-    lookup = b32enc(gh(b"PAI-DROP-ID" + code, 16))
+    root = bytes.fromhex(dr["root_hex"])  # Argon2id output from libsodium; the standard library cannot recompute it
+    lookup = b32enc(gh(b"PAI-DROP-ID" + root, 16))
+    pb = vec["pairing_binding"]
+    def jcs(v): return json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    def auth(msg, key): return hmac.new(key, msg, hashlib.sha512).digest()[:32]
+    psec = bytes.fromhex(pb["invitation_secret_hex"])
     body = unb64u(dr["body_b64u"])
     invite = json.loads(dr["plaintext"])
     f = unb64u(bk["file_b64u"])
@@ -396,8 +415,14 @@ if VEC.exists():
       ("F1: backup key = crypto_kdf subkey 2", kdf(2, master).hex() == rk["backup_key_hex"]),
       ("F1: fingerprint and user id from the public key", fp == rk["fingerprint"] and rk["user_id"] == "usr_" + fp),
       ("F1: public key encodings agree", unb64u(rk["identity_public_key_b64u"]) == pk),
-      ("D1: drop lookup id", lookup == dr["lookup_id"] and len(lookup) == 26),
-      ("D1: drop key and invitation secret", gh(b"PAI-DROP-KEY" + code, 32).hex() == dr["drop_key_hex"] and gh(b"PAI-PAIR-SECRET" + code, 32) == unb64u(dr["invitation_secret_b64u"])),
+      ("H8: drop root parameters (Argon2id, opslimit 3, 2 MiB, fixed salt)", dr["pwhash"] == {"alg": "argon2id13", "salt": "PAI-DROP-SALT-01", "opslimit": 3, "memlimit": 2097152} and len(dr["pwhash"]["salt"].encode()) == 16 and len(root) == 32),
+      ("H8: drop lookup id from the root", lookup == dr["lookup_id"] and len(lookup) == 26),
+      ("H8: no value is a fast hash of the code itself", b32enc(gh(b"PAI-DROP-ID" + code, 16)) != dr["lookup_id"] and gh(b"PAI-DROP-KEY" + code, 32).hex() != dr["drop_key_hex"]),
+      ("H8: drop key and invitation secret from the root", gh(b"PAI-DROP-KEY" + root, 32).hex() == dr["drop_key_hex"] and gh(b"PAI-PAIR-SECRET" + root, 32) == unb64u(dr["invitation_secret_b64u"])),
+      ("H6/H7: request canonical form, hash and mac", jcs(pb["request_without_mac_and_sig"]) == pb["request_canonical"] and gh(pb["request_canonical"].encode(), 32) == unb64u(pb["request_hash_b64u"]) and auth(pb["request_canonical"].encode(), psec) == unb64u(pb["request_mac_b64u"])),
+      ("H6: decline names the request and its mac verifies", pb["decline_without_mac"]["request"] == pb["request_hash_b64u"] and jcs(pb["decline_without_mac"]) == pb["decline_canonical"] and auth(pb["decline_canonical"].encode(), psec) == unb64u(pb["decline_mac_b64u"])),
+      ("H6: the signed decline is schema-valid", not errors(resolve("identity.schema.json#/$defs/pairDecline", "identity.schema.json")[0], dict(pb["decline_without_mac"], mac=pb["decline_mac_b64u"]), "identity.schema.json")),
+      ("H7: the request object plus mac and sig is schema-valid", not errors(resolve("identity.schema.json#/$defs/pairRequest", "identity.schema.json")[0], dict(pb["request_without_mac_and_sig"], mac=pb["request_mac_b64u"], sig=SIG), "identity.schema.json")),
       ("D1: drop body = nonce || AEAD ciphertext (+16 tag)", body[:24].hex() == dr["nonce_hex"] and len(body) == 24 + len(dr["plaintext"].encode()) + 16),
       ("D1: drop additional data", dr["additional_data"] == "pai-drop/0.1" + dr["lookup_id"]),
       ("D1: invitation is a valid pair_invite with the derived secret", not errors(resolve("identity.schema.json#/$defs/pairInvite", "identity.schema.json")[0], invite, "identity.schema.json") and invite["secret"] == dr["invitation_secret_b64u"]),

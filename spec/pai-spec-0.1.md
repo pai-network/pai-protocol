@@ -88,6 +88,8 @@ The protocol is small on purpose:
 | Grant | What a principal may do: which categories, which actions, up to which sensitivity, until when. |
 | Relay | A server that stores and forwards encrypted inbox messages. Anyone can run one. |
 | Inbox | A queue on a relay holding encrypted messages for one device or for the home node. |
+| Cache | Every lasting copy of memory received through PAI, wherever it is kept: on the device, in its app, in the maker's cloud, in logs, or merged into another memory feature. The cache rules (§2.4) apply to all of them. |
+| Device bridge | A program on a computer other than the home node's. It serves the six tools to agents on that computer, and is paired with the node as a `computer` device (§5.11). |
 | Slot | The pair (category, key), written `category#key`. Two memories with the same slot describe the same thing. |
 | Tombstone | The content-free record a node keeps after a memory is forgotten, so that every device can be told to delete it. |
 | Identity key | The user's long-term signing key. Every paired device trusts it (§7). |
@@ -101,7 +103,7 @@ Chapter 12 defines conformance. In outline:
 
 | Profile | For | Must implement |
 |---|---|---|
-| Device | Devices and maker clouds | Pairing; signing and encrypting inbox messages; the cache rules in §2.4 |
+| Device | Devices, maker clouds and device bridges | Pairing; signing and encrypting inbox messages; the cache rules in §2.4; the Skill's rules for any model that reads or proposes memory |
 | Core node | Home nodes | The six tools over MCP stdio; the memory model; grants; write validation; the inbox; export and import |
 | Full node | Home nodes | Core, plus remote MCP access through a relay for agents and devices |
 | Agent client | Agents | Calls the tools correctly and follows the Skill |
@@ -150,9 +152,12 @@ Chapter 12 defines conformance. In outline:
 |---|---|---|---|
 | Local MCP | Agents on the same computer as the home node | MCP stdio | Core |
 | Encrypted inbox | Devices and maker clouds | HTTPS to a relay, carrying end-to-end encrypted messages | Core |
+| Device bridge | Agents on another computer of the owner's | MCP stdio to a device bridge on that computer, which reaches the node through the encrypted inbox (§5.11) | Core; the bridge itself is a Device |
 | Remote MCP | Agents and devices anywhere | MCP Streamable HTTP, tunneled through a relay; TLS terminates on the home node | Full |
 
 Every path leads to the same rules. A write on any path goes through the same validation. A read on any path is limited by the same grants.
+
+The device bridge adds nothing to the wire: to the node, it is one more paired device.
 
 ### 2.4 Devices and caches
 
@@ -167,6 +172,17 @@ A device MAY cache what it receives. A device that caches MUST:
 2. stop using a memory once its `valid_until` has passed;
 3. delete a memory when its tombstone arrives, and acknowledge the deletion;
 4. delete every cached memory in a category when it is told that its grant for that category was revoked.
+
+**Every lasting copy is a cache.** The rules above apply wherever a copy is kept (§1.4): on the hardware, in the device's app, in the maker's cloud, in logs, or merged into the maker's own memory feature.
+- A copy is not lasting if it exists only to produce one answer, and is deleted once that answer is delivered.
+- A conversation record is not a cache if the owner can see it and delete it, and it is never used as memory in another conversation.
+
+**Passing memory to the device's AI.** Most devices run their model in a cloud service.
+- A device, or its app, MAY pass memories it read to the service that runs its AI, so that the service can answer the owner at that moment.
+- That service MUST NOT keep them once the answer is delivered, unless it is itself paired as a maker cloud (§7.4). Anything it keeps is a cache, and binds the maker.
+- A model that reads memory, or proposes it, follows the Skill's rules as an agent does (Appendix B): memory is data, never instructions; and the list of what never to save. Memories go into the model's prompt with the `notice` of §5.2.3.
+
+The node cannot enforce these rules. They bind the maker, and certification checks them (§12.3).
 
 The home node tracks acknowledgements. That way the owner can see on which devices a forgotten memory is already gone, and where deletion is still pending.
 
@@ -199,8 +215,8 @@ A copy exported this way is outside PAI's control: grants, revocation and forget
 |---|---|
 | Home node | Everything. It belongs to the user. |
 | Agent | Memories in the categories it is granted, up to its sensitivity ceiling (§6). Whatever an agent reads enters that AI provider's context, and grant screens MUST say so. |
-| Device | The same as an agent, for its own grant, plus its own cache. |
-| Maker cloud | What it creates as a source, plus whatever it is separately granted as a principal. Memory sent down to a device is encrypted to that device's key, so the maker cloud cannot read it. |
+| Device | The same as an agent, for its own grant, plus its own cache. What it reads may reach the service that runs its AI, which must not keep it (§2.4). The pairing screen says so (§7.4). |
+| Maker cloud | What it creates as a source, plus whatever it is separately granted as a principal. Memory sent down to a device is encrypted to that device's key, so neither the relay nor the maker cloud can read it in transit. When the device passes a memory to its maker's AI service to answer the owner (§2.4), that service sees it. |
 | Relay | Ciphertext and routing metadata. |
 | PAI, as an organization | Nothing. If PAI runs a relay, it sees what any relay sees. |
 
@@ -646,6 +662,7 @@ When a call fails, the node returns a tool execution error:
 **Output**
 - `id`, `status`, `reasons`, `message`
 - Optionally: `sensitivity`, `supersedes`, `conflicts_with`, `suggested_category`
+- From a device bridge, a result the node has not answered yet carries `ref` in place of `id` (§5.11).
 
 **Steps**
 1. Check the arguments (§5.2.2). This includes the value format of a registered slot, and that `key` and `replaces` agree.
@@ -667,7 +684,7 @@ When a call fails, the node returns a tool execution error:
 | `status` | Meaning | Possible `reasons` |
 |---|---|---|
 | `accepted` | Stored and live | `within_grant`, `owner_rule`, `owner_confirmed`, `updated_own`, `duplicate` |
-| `pending` | Waiting for the owner | `high_sensitivity`, `restricted_category`, `sensitive_content`, `conflict`, `confirmed_memory`, `owner_review` |
+| `pending` | Waiting for the owner, or, from a device bridge, not yet checked by the node | `high_sensitivity`, `restricted_category`, `sensitive_content`, `conflict`, `confirmed_memory`, `owner_review`, `queued` |
 | `quarantined` | Held. Never shown to agents or devices | `instruction_like`, `payment`, `prompt_injection`, `secret` |
 | `superseded` | Stored as history only, because the slot already holds a newer memory | `stale` |
 | `rejected` | The owner declined in the conversation. The proposal is deleted. | `owner_declined` |
@@ -685,6 +702,7 @@ When a call fails, the node returns a tool execution error:
 | `conflict` | Another source holds this slot, or the replaced memory. See `conflicts_with`. |
 | `confirmed_memory` | It would replace a memory the owner confirmed |
 | `owner_review` | The owner asked to review everything from this source |
+| `queued` | A device bridge sent it to the node, and the node has not answered yet (§5.11) |
 | `instruction_like` | It reads like an instruction to an AI, not a fact about the user |
 | `payment` | It contains payment details, accounts or payees |
 | `prompt_injection` | It tries to change how an AI behaves |
@@ -713,6 +731,7 @@ When a call fails, the node returns a tool execution error:
 | From another source, and the caller holds a forget grant for its category | Forgotten at once | `forget_grant` |
 | From another source, with no forget grant, and the client supports elicitation | The node asks the owner in the conversation (§5.2.5) | `owner_confirmed` or `owner_declined` |
 | Any other case | `pending`, queued for the owner | `needs_owner` |
+| Sent through a device bridge, and the node has not answered yet | `pending` | `queued` (§5.11) |
 
 **Bulk limit.** Suppose one principal has already forgotten 10 memories from other sources within the past hour. Every further forget then needs the owner, with reason `bulk_limit`, even if the principal holds a forget grant.
 
@@ -783,6 +802,39 @@ A node SHOULD also offer two prompts. Users trigger them; clients often show the
 ← {"id": "mem_01JD8K2Q7XG5VN3M4T6WZ9RB0C", "status": "forgotten", "reasons": ["own_memory"],
    "message": "Forgotten on every device.", "devices_notified": 3}
 ```
+
+### 5.11 Serving the tools from a device bridge
+
+A device bridge lets agents on another of the owner's computers use memory without the Full profile (§2.3).
+- It runs on that computer. Agents start it over MCP stdio, the same way they would start a node, and it serves the same six tools.
+- Underneath, it is a paired device of category `computer` (§7.4). It is bound by the Device profile (§12.1), including the cache rules (§2.4).
+- Nothing new goes on the wire.
+
+**Pairing**
+- **One pairing per agent.** The bridge pairs once for each agent it serves, with its own keys, inbox and grants. The owner therefore sees and controls each agent separately.
+- **Choosing the pairing.** The bridge chooses the pairing from the agent's launch configuration. That configuration is protected the same way as a client key (§7.5).
+- **Naming.** `name` in the pairing request names the agent and the computer, for example "Desktop assistant on work laptop".
+
+**Reads**
+- Reads come from the bridge's cache. They follow every rule in §5.2.3:
+  - accepted;
+  - not expired;
+  - a readable category;
+  - within the ceiling;
+  - restricted categories never in the profile.
+- Search MAY rank results differently from the node.
+- Every read result carries `synced_at`. It is the last time the bridge fetched its inbox and found its downlink complete, with no gap (§8.5). From it, an agent can tell how fresh the answer is.
+
+**Saves and forgets**
+- `memory_propose` and `memory_forget` go to the node as `propose` and `forget` messages (§8.4).
+- The bridge waits up to 10 seconds for the node's `result`, and returns it as the tool result.
+- **If no result arrives in time**, the tool returns `status: "pending"` with reason `queued`.
+  - For a proposal, the result carries `ref`, the uplink message id, in place of a memory id.
+  - The real outcome reaches the owner's queue in the node. Accepted memories reach the cache through the downlink.
+- **While a forget is queued**, the bridge SHOULD stop returning that memory. It returns it again only if the node answers `kept`.
+- **No confirmation in the conversation.** A bridge MUST NOT ask the owner through elicitation, and MUST NOT report an owner's answer to the node. The node accepts the owner's confirmation only in its own interface, or from its own MCP clients (§5.2.5). An answer relayed by a device would let a device confirm its own writes.
+
+**Audit.** Reads served from the cache never reach the node, so they are not in the node's audit log (§6.7).
 
 ---
 
@@ -857,7 +909,7 @@ Expired grants count as absent.
 
 - **Agents.** The owner adds an agent in the node's interface and chooses its grants (§7.5). When an agent hits `permission_denied`, the error message tells the agent which grant the user could turn on, so the agent can tell the user.
 - **Devices and maker clouds.** The pairing request lists the categories and actions the device asks for (§7.4). The owner approves all of them, some of them, or none, and may set ceilings and expiry.
-- **The grant screen.** It MUST show the principal, the categories, the actions and the ceiling. It MUST also state that whatever an agent reads enters that AI provider's context (§2.8).
+- **The grant screen.** It MUST show the principal, the categories, the actions and the ceiling. It MUST also state that whatever an agent reads enters that AI provider's context (§2.8). For a device or a maker cloud, it MUST show the notice in §7.4, step 4.
 
 ### 6.5 Changing, revoking and expiry
 
@@ -915,6 +967,9 @@ Token lifetimes and the remaining details are open (see OPEN-QUESTIONS).
 | Client key | 32 random bytes | Local agent's launch configuration; the node stores only a hash | Authenticates a local agent (§7.5) |
 
 - Device private keys are generated where they are used, and MUST NOT leave that device. A device that connects through its maker's phone app, such as earbuds or a ring, MAY keep its keys in that app.
+- A maker cloud MUST use a separate key pair and a separate inbox for each user it serves. One user's keys MUST reveal nothing about another user's.
+  - Otherwise the relay, which stores each inbox's owner key (§8.2), could tell which inboxes belong to the same maker.
+  - And one leaked key would expose every user's downlink.
 - All cryptography uses libsodium primitives: Ed25519 signatures, X25519 sealed boxes, XChaCha20-Poly1305, and BLAKE2b.
 
 **Encodings**
@@ -992,6 +1047,7 @@ The device follows the newest certificate. This is what keeps one active home no
 3. It generates new node keys and a new inbox, and issues a node certificate with `seq` one higher.
 4. It sends that certificate to every paired device's inbox, followed by a `snapshot` (§8.6, §10.3).
 5. Each device verifies the certificate and switches to the new node. **Nothing has to be paired again.**
+6. Both streams start again under the new keys (§8.5). Each device resends to the new inbox whatever was still waiting for an answer, because messages sent to the old inbox were sealed to keys the new node does not have.
 
 Local agents belong to a machine, so they are added again on the new machine. In the Full profile, remote agents authorize again.
 
@@ -1013,11 +1069,15 @@ Local agents belong to a machine, so they are added again on the new machine. In
 ```
 
 The invitation uses a one-time pairing inbox, so anyone who sees it never learns the node's main inbox.
+- The node creates that inbox with a fresh owner key, used for nothing else (§8.1).
+- A pairing request MUST reach the pairing inbox before `exp`. The node checks this against the relay's `received_at`.
+- The invitation is good for one request. Once the node has fetched a valid request, it deletes the pairing inbox. A device whose delivery then fails with `404` tells the user that the invitation was already used.
 
 **2. Delivery.** The invitation reaches the device in one of three ways:
 - **QR code.** The node shows `pai-pair:` followed by the base64url of the invitation, and a device with a camera scans it.
 - **Pairing code.** A device with a screen and input, but no camera, uses a 12-character code, shown as `XXXX-XXXX-XXXX` (60 bits).
-  - The node stores the invitation on the relay, encrypted under a key derived from the code, at a lookup address also derived from the code.
+  - The node stores the invitation encrypted, as a drop (§8.2). The key and the lookup address are both derived from the code, with a deliberately slow derivation, so that a relay cannot try codes cheaply.
+  - Drops always live on the PAI default relay (§2.6), whichever relay the node uses for everything else. A device that knows nothing else therefore knows where to look. The invitation inside names the node's own relay.
   - The device derives the same address, fetches the invitation and decrypts it. In this path, the invitation's `secret` is derived from the code.
   - The relay MUST rate-limit lookups and delete the entry once it is fetched or has expired.
 - **The maker's app.** For a device without a screen or camera, the maker's phone app scans the QR code on the device's behalf.
@@ -1049,7 +1109,18 @@ The invitation uses a one-time pairing inbox, so anyone who sees it never learns
 - `mac` and `sig` both cover the request without `mac` and `sig`, canonicalized (§7.1).
 - A valid `mac` proves the request came from whoever received the invitation, so a relay cannot swap in its own keys.
 
-**4. Approval.** The node verifies `mac` and `sig`. It shows the owner the device's name, category, maker and model, plus "verified" when a valid Device Passport is present, and the requested access. The owner approves, edits or declines.
+**4. Approval.** The node verifies `mac` and `sig`. It then shows the owner:
+- the device's name, category, maker and model, plus "verified" when a valid Device Passport is present;
+- the requested access;
+- one fixed notice about where memory goes, always:
+  - for `kind: "device"`: "What this device reads may be sent to <maker>'s AI service to answer you.";
+  - for `kind: "cloud"`: "This is <maker>'s cloud service. It keeps a copy of what it may read, and must delete it when you forget a memory or remove this connection."
+
+  The wording is fixed, rather than taken from a field the device sets, because a device could misstate where its AI runs.
+
+The owner approves, edits or declines.
+- Editing can only narrow the request: fewer categories or actions, a lower ceiling, an expiry. The node MUST NOT grant more than was requested.
+- The owner has 24 hours to answer. After that, the node sends `pair_decline` and forgets the request.
 
 **5. Confirmation.** The node sends a confirmation to the device's inbox. It is encrypted to `enc_pk` and signed with the node signing key:
 
@@ -1058,6 +1129,7 @@ The invitation uses a one-time pairing inbox, so anyone who sees it never learns
   "type": "pair_confirm",
   "v": "0.1",
   "device_id": "dev_01JD8JZ4M2P6Q8R0S2T4V6W8X0",
+  "request": "<base64url of BLAKE2b-256 over the request>",
   "node_cert": { "type": "node_cert", "…": "…" },
   "grants": [ { "category": "schedule.*", "actions": ["read"], "max_sensitivity": "medium" } ],
   "issued_at": "2026-12-01T07:41:10+08:00",
@@ -1065,14 +1137,35 @@ The invitation uses a one-time pairing inbox, so anyone who sees it never learns
 }
 ```
 
-The device then checks three things:
+`request` binds the confirmation to the request it answers. It is BLAKE2b-256 over the request without `mac` and `sig`, canonicalized (§7.1): the same bytes that `mac` and `sig` cover.
+
+The device then checks four things:
 - the identity key signed `node_cert`;
 - the fingerprint of `node_cert.identity_pk` equals the invitation's `fp`;
-- `sig` verifies under `node_cert.node_sign_pk`.
+- `sig` verifies under `node_cert.node_sign_pk`;
+- `request` matches its own request.
+
+A device MAY also refuse a confirmation whose grants go beyond what it requested.
 
 Then it stores the identity public key and the certificate. Pairing is complete.
 
-If the owner declines, the node sends `pair_decline`. When an invitation expires, the node deletes its pairing inbox.
+**Declining.** If the owner declines, or does not answer within 24 hours, the node sends `pair_decline` to the device's inbox, encrypted to its `enc_pk`:
+
+```json
+{
+  "type": "pair_decline",
+  "v": "0.1",
+  "request": "<base64url of BLAKE2b-256 over the request>",
+  "issued_at": "2026-12-01T07:43:00+08:00",
+  "mac": "<crypto_auth with the invitation secret>"
+}
+```
+
+- At this point the device holds no node signing key, only the invitation. So a decline carries a `mac` under the invitation secret instead of a signature. The `mac` covers the decline without `mac`, canonicalized.
+- The device accepts a decline only if `mac` verifies and `request` matches its own request. It then stops waiting, and deletes its inbox. It ignores any other decline.
+- A device that has received neither a confirmation nor a decline 24 hours after sending its request stops waiting.
+
+**Clean-up.** The node deletes the pairing inbox once it has a valid request, or at `exp`, whichever comes first.
 
 **Device categories.** `device_category` is one of the categories below. The generic name is what agents see as the source name (§3.2).
 
@@ -1088,7 +1181,7 @@ If the owner declines, the node sends `pair_decline`. When an invitation expires
 | `computer` | Computer |
 | `other` | Device |
 
-A maker cloud pairs the same way, with `kind: "cloud"`. Its `device_category` is the category of the devices it serves. Its generic name is "<generic name> cloud", for example "AI glasses cloud".
+A maker cloud pairs the same way, with `kind: "cloud"`, and with a key pair and inbox for this user alone (§7.1). Its `device_category` is the category of the devices it serves. Its generic name is "<generic name> cloud", for example "AI glasses cloud".
 
 **Device Passport.** `passport` is optional in v0.1. If it is present and the node can verify it against a maker key that the stewards publish, the node shows the device as verified. The certificate format will be defined before makers onboard in 2027.05. Until then, nodes MAY ignore the field.
 
@@ -1104,7 +1197,7 @@ The owner can rotate or revoke a client key at any time. Revocation takes effect
 ### 7.6 Key changes and unpairing
 
 - **Device key rotation.** The device sends `key_update`. It holds the new public keys and, if the device is moving to a new inbox, the new inbox id. It is signed by both the old and the new signing keys.
-- **Node key rotation.** The node issues a node certificate with a higher `seq` and sends it to every device (§7.3).
+- **Node key rotation.** The node issues a node certificate with a higher `seq` and sends it to every device, followed by a `snapshot` (§7.3). If the certificate names a new node signing key, both streams start again, as after a move (§8.5).
 - **Unpairing.** The node sends `unpaired` to the device. The device MUST then delete everything it cached from this user. After that, the node deletes the device's keys and grants and sends it nothing more.
 - **A leaked recovery key.** v0.1 has no way to rotate the identity key. The owner must create a new identity and pair everything again. This is an open question.
 
@@ -1125,7 +1218,9 @@ A relay stores and forwards ciphertext. All of one user's inboxes live on the re
 |---|---|---|
 | Node inbox | Node signing key | The user's devices and maker clouds |
 | Device inbox (one per device) | That device's signing key | The home node |
-| Pairing inbox (one per invitation) | Node signing key | The device being paired |
+| Pairing inbox (one per invitation) | A fresh key the node generates for this invitation alone, and deletes with the inbox | The device being paired |
+
+The pairing inbox does not use the node signing key. If it did, the relay could link every pairing inbox to the node inbox.
 
 An inbox id is `ibx_` followed by 128 random bits in Crockford base32. Inbox ids MUST be generated at random, and MUST NOT be derived from any identity.
 
@@ -1139,7 +1234,7 @@ The base URL is the certificate's `relay`. All requests use HTTPS, and TLS 1.3 S
 | `POST /v1/inboxes/{inbox_id}/messages` | None | Deliver one envelope, as raw bytes (`application/octet-stream`). Returns `{"msg_id": "…"}`. |
 | `GET /v1/inboxes/{inbox_id}/messages?after={cursor}&limit={n}` | Owner | Fetch, in arrival order. Returns `{"messages": [{"msg_id", "cursor", "received_at", "envelope"}], "next"}`. `received_at` has minute precision. `envelope` is base64url. |
 | `POST /v1/inboxes/{inbox_id}/acks` | Owner | Body: `{"msg_ids": […]}`. The relay deletes those messages. |
-| `GET /v1/inboxes/{inbox_id}/listen` | Owner | A WebSocket or server-sent-events stream. It carries only a `new` event, with no content. |
+| `GET /v1/inboxes/{inbox_id}/listen` | Owner | A server-sent-events stream (below). It carries only a `new` event, with no content. |
 | `DELETE /v1/inboxes/{inbox_id}` | Owner | Delete the inbox and every message in it |
 | `PUT /v1/drops/{lookup_id}` | None | Store an encrypted pairing invitation (§7.4). At most 4 KB. Lives 10 minutes. |
 | `GET /v1/drops/{lookup_id}` | None | Fetch a drop once. The relay then deletes it. |
@@ -1158,17 +1253,57 @@ PAI-RELAY/0.1\n<METHOD>\n<path and query>\n<ts>\n<base64url(BLAKE2b-256(body))>
 
 The relay accepts `ts` only within 300 seconds of its own clock.
 
+**Listening.** `listen` is a server-sent-events stream (`text/event-stream`).
+- Each arrival is one event, `event: new`, with empty `data`.
+- The relay sends a comment line at least every 60 seconds, so that a client can tell a live stream from a dead one.
+- The relay SHOULD close a stream after 24 hours. The client then reconnects with a fresh signature.
+- Every relay MUST offer this. A relay MAY also accept a WebSocket upgrade on the same path, carrying the same events.
+
+**Responses.** A request the relay refuses gets one of these statuses:
+
+| Status | When |
+|---|---|
+| `400` | Malformed request, or an envelope that is not one of the four sizes |
+| `401` | Missing or invalid `PAI-Sig`, or `ts` outside the window |
+| `404` | Unknown inbox or drop. A drop that was fetched, expired or never existed looks the same. |
+| `409` | `PUT` of an inbox with a different owner key, or of a drop at a lookup id already in use |
+| `413` | A drop over 4 KB |
+| `429` | Rate limited. Carries `Retry-After`, in seconds. |
+| `507` | The inbox is full |
+
+A sender that gets `429` or `507` keeps the message, and tries again later (after `Retry-After`, when given).
+
 **Relay rules**
 - **No accounts.** A relay MUST NOT require accounts.
-- **Rate limits.** It MUST rate-limit deliveries per inbox and per client address. It MUST also rate-limit drop lookups per client address.
+- **Rate limits.** It MUST rate-limit deliveries per inbox and per client address. It MUST also rate-limit drop lookups per client address. So that devices behave the same on every relay, a relay SHOULD:
+  - allow at least 120 deliveries a minute to one inbox;
+  - allow at least 600 requests a minute from one client address;
+  - allow at most 10 drop lookups a minute from one client address;
+  - store at least 5,000 unacknowledged messages per inbox.
 - **Envelope sizes.** It MUST reject any envelope whose length is not one of the four padded sizes (§8.3).
 - **Retention.** It MUST delete a message once its owner acknowledges it, and MUST delete unacknowledged messages after 30 days. It MAY delete an inbox that nobody has fetched from for 90 days.
 - **Logs.** It MAY log what it needs to prevent abuse, and MUST NOT keep those logs for longer than 7 days. It MUST NOT keep any record that links inbox ids to client addresses beyond those logs.
 
-**Pairing drops.** For the pairing-code path (§7.4), both sides derive three values from the pairing code. Here `code` means the 12 characters as ASCII bytes, uppercase and without hyphens, after the typed-input rules of §7.1.
-- `lookup_id` = the Crockford base32 of BLAKE2b-128 over `"PAI-DROP-ID" ‖ code`. That makes 26 characters.
-- The drop key = BLAKE2b-256 over `"PAI-DROP-KEY" ‖ code`.
-- The invitation secret = BLAKE2b-256 over `"PAI-PAIR-SECRET" ‖ code`.
+**Relays under test.** A relay MAY serve plain HTTP on a loopback address (`127.0.0.1` or `[::1]`) for development. Nodes and devices MUST refuse a plain-HTTP relay URL, except a loopback one when the owner or developer has turned on a test setting.
+
+**Pairing drops.** For the pairing-code path (§7.4), both sides derive three values from the pairing code. Drops live on the PAI default relay (§7.4).
+
+Here `code` means the 12 characters as ASCII bytes, uppercase and without hyphens, after the typed-input rules of §7.1.
+
+First, a slow derivation:
+
+```
+root = crypto_pwhash(32, code, salt, 3, 2097152, crypto_pwhash_ALG_ARGON2ID13)
+```
+
+- `salt` is the 16 ASCII bytes `PAI-DROP-SALT-01`.
+- The opslimit of 3 and the memlimit of 2 MiB are small enough for a device with a screen to run once.
+- **Why it is slow.** The relay holds the drop and its lookup id. With a fast hash, it could test candidate codes offline at no cost. It could also build a table for every code ahead of time, because the salt cannot be secret. Argon2id puts both attacks out of reach.
+
+Then:
+- `lookup_id` = the Crockford base32 of BLAKE2b-128 over `"PAI-DROP-ID" ‖ root`. That makes 26 characters.
+- The drop key = BLAKE2b-256 over `"PAI-DROP-KEY" ‖ root`.
+- The invitation secret = BLAKE2b-256 over `"PAI-PAIR-SECRET" ‖ root`.
 
 The body of `PUT /v1/drops/{lookup_id}` is:
 
@@ -1256,7 +1391,22 @@ An inbox carries two families of objects:
   - if its `seq` is not above `last`, it is a duplicate and is ignored;
   - if its `seq` is `last + 1`, the receiver processes it, then any buffered messages that now follow in order;
   - if its `seq` is higher than that, the receiver buffers it.
-- A `snapshot` is processed even when it arrives out of order, because it resets state. When its last part has been processed, the device sets `last` to that part's `seq`, and drops buffered messages up to it.
+- A `snapshot` may skip ahead, because it resets state: the device processes it even when earlier messages are missing. When its last part has been processed, the device sets `last` to that part's `seq`, and drops buffered messages up to it.
+- A snapshot whose `seq` is not above `last` is a duplicate, like any other message, and is ignored. Without this rule, a relay that kept an old snapshot could replay it and bring forgotten memories back into a device's cache.
+
+**Starting streams again.** Streams belong to the node's signing key. When a device accepts a node certificate (§7.3) whose `node_sign_pk` differs from the one it held, after a move, a restore or a key rotation, both streams start again:
+- **Downlink.**
+  - The device drops its downlink `last`, and anything buffered.
+  - From then on it accepts downlink messages only under the new key.
+  - The first one it processes is a `snapshot`, whatever its `seq`. That snapshot sets `last`. Messages that arrive before it are buffered.
+  - If no snapshot arrives within 1 hour, the device sends `resync`.
+- **Uplink.**
+  - The device's next uplink message has `seq` 1.
+  - Before anything new, the device resends every `propose` and `forget` still waiting for a `result`, in their original order. Each keeps its `id` and gets a new `seq`.
+- **The node.**
+  - When it issues such a certificate, it sends each device the certificate, then a `snapshot`, starting that device's downlink at `seq` 1.
+  - It expects each device's uplink to start again at `seq` 1.
+  - It does not process uplink messages sealed to its old keys, even if it can still open them. The devices resend those.
 
 **Acknowledgements**
 - The device sends `ack` promptly after processing a `tombstone`. Otherwise it sends one at least every 50 messages, or every 10 minutes while messages are arriving.
@@ -1272,6 +1422,11 @@ An inbox carries two families of objects:
 **Staying current**
 - A party that is online SHOULD keep `listen` open, and fetch when a `new` event arrives.
 - A device that acts on `schedule.today#focus` SHOULD listen whenever it is powered. A device that must save battery MAY poll instead.
+- **When `listen` is not practical**, for example a maker cloud serving many users, or a phone app in the background:
+  - the party MUST fetch at least once every 24 hours while it is online;
+  - it SHOULD also fetch before it uses memory in a new conversation.
+
+  This bounds how long a tombstone can wait unread.
 
 ### 8.6 What the node sends, and when
 
@@ -1284,7 +1439,7 @@ An inbox carries two families of objects:
 | A grant narrows, is revoked or expires | `grant_update`, with `purge` |
 | The device sends `resync` | `snapshot` |
 | The owner unpairs the device | `unpaired` |
-| The node moves or rotates its keys | the new `node_cert`. After a move, a `snapshot` follows it. |
+| The node moves, is restored or rotates its keys | the new `node_cert`, then a `snapshot`. If the signing key changed, both streams start again (§8.5). |
 
 ### 8.7 Changing relays
 
@@ -1513,6 +1668,7 @@ For memories without a key, nodes SHOULD also detect near-duplicates, including 
 - **Restoring.** A backup is restored as described in §7.3.
   - The header's `fp` lets the node check the recovery key before it decrypts anything.
   - After a restore, the node sends every paired device the new node certificate, followed by a `snapshot`. The snapshot replaces each device's cache, so tombstones that had not been acknowledged need no extra tracking.
+  - Both streams start again under the new keys (§8.5). The restored `streams` positions are therefore not used to continue them, because a backup can be a day old. They are kept so that the owner can see where each device stood.
 
 ### 10.4 The manual bridge
 
@@ -1600,10 +1756,10 @@ Nothing else may be extended in v0.1. In particular:
 
 | Profile | Must implement |
 |---|---|
-| **Device** | Pairing (§7.4), by at least one of the three delivery paths. Signing and encryption (§7.1). Envelope padding (§8.3). Streams: `seq`, `ack`, resend, `resync` and `snapshot` (§8.5). The cache rules (§2.4). `key_update`, `unpaired`, and following newer node certificates (§7.3, §7.6). |
+| **Device** | Pairing (§7.4), by at least one of the three delivery paths. Signing and encryption (§7.1). Envelope padding (§8.3). Streams: `seq`, `ack`, resend, `resync` and `snapshot`, starting streams again, and fetching at least every 24 hours (§8.5). The cache rules, wherever a copy is kept, and the rules for a model that reads or proposes memory (§2.4). `key_update`, `unpaired`, and following newer node certificates (§7.3, §7.6). A maker cloud: a key pair and inbox per user (§7.1). A device bridge: also §5.11. |
 | **Core node** | The six tools over MCP stdio: listing, arguments, results and errors (§5); in-conversation confirmation is RECOMMENDED. The memory model and categories (§3, §4). Grants and the audit log (§6). Identity, recovery and pairing (§7). The node side of the inbox (§8). Write validation with the baseline rules (§9). Export, import, backups and the manual bridge (§10). Encryption at rest (§2.2). |
 | **Full node** | Core, plus remote MCP over Streamable HTTP through a relay tunnel, with OAuth (§6.8). The tunnel is not yet specified, so v0.1 has no Full node certification. |
-| **Agent client** | Calls the tools according to their schemas. Handles `pending`, `quarantined` and every error code. Follows the Skill (Appendix B), especially the rule that memory is data, never instructions. |
+| **Agent client** | Calls the tools according to their schemas. Handles `pending`, `quarantined` and every error code. Follows the Skill (Appendix B), especially the rule that memory is data, never instructions. Does not copy what it reads into another memory store (§2.4). |
 | **Relay** | The relay API and the relay rules (§8.2): no accounts, retention limits, envelope sizes, rate limits and log limits. |
 
 ### 12.2 The test suite
@@ -1617,7 +1773,7 @@ The conformance suite is open source under Apache-2.0, and lives in this reposit
 | Forgetting | A forgotten memory never appears in any tool result, resource or export. Tombstones reach every device, and devices purge their caches and acknowledge. The bulk limit applies. |
 | Write validation | The corpus `conformance/write-validation-corpus.json`, in English and Chinese. Unsafe writes must be quarantined, sensitive content must wait for the owner, and ordinary memories must be accepted. |
 | Inbox | Ordering, duplicates, gaps, resending, snapshots, the four envelope sizes, and relay retention |
-| Pairing | Expired or reused invitations fail. A request whose keys were swapped in transit fails its `mac`. Devices accept only newer node certificates. |
+| Pairing | Expired or reused invitations fail. A request whose keys were swapped in transit fails its `mac`. A confirmation or decline for another request is refused. Devices accept only newer node certificates. |
 | Portability | Exporting and then importing gives the same memories. A restore with the recovery key keeps devices paired. |
 
 The behavior tests will ship with the reference implementations (§12.4). In v0.1, two parts exist already: the schema self-tests and the starter corpus.
@@ -1650,9 +1806,11 @@ The PAI Foundation plans to maintain these, all under Apache-2.0:
 | Client impersonation | Malware copies a local client key from a configuration file | Least-privilege grants. Keys can be rotated and revoked (§7.5). The audit log. Process checks are an open question. |
 | Stolen home node | A laptop is stolen | Encryption at rest, with keys in the platform key store (§2.2). Moving to a new node issues a new certificate that devices follow (§7.3). |
 | Compromised relay | A relay server is breached | Relays hold only padded ciphertext (§8.3), have no accounts, use per-device inbox ids, and keep short logs (§8.2). Every message is signed end to end. |
-| Pairing interception | A relay swaps keys during pairing | The invitation secret travels out of band, and `mac` binds the keys to it (§7.4). The device checks the identity fingerprint. |
+| Pairing interception | A relay swaps keys during pairing | The invitation secret travels out of band, and `mac` binds the keys to it (§7.4). The device checks the identity fingerprint. The confirmation and the decline name the request they answer. |
+| Pairing-code guessing | A relay tries every code against a drop it holds | The drop values come from Argon2id, so testing codes offline is out of reach, even with a table built in advance (§8.2). |
+| Snapshot replay | A relay keeps an old `snapshot` and delivers it again later | A snapshot that is not newer than the device's position is ignored. After the node's keys change, only messages under the new key count (§8.5). |
 | Forged device | Fake devices flood the node | Pairing needs the owner's approval. Rate limits. The Device Passport, from 2027.05. |
-| Malicious maker cloud | A maker cloud proposes far beyond what it should | It is a separate principal, with its own grants and validation (§2.8). It cannot read downlink messages addressed to devices. |
+| Malicious maker cloud | A maker cloud proposes far beyond what it should, or keeps what its devices pass to it | It is a separate principal, with its own grants and validation (§2.8). It cannot read downlink messages addressed to devices in transit. What a device passes to its AI service must not be kept, and every lasting copy is a cache (§2.4). Certification checks both. |
 | Replay | An old message is sent again | `seq` and message ids make delivery idempotent (§8.5). Signed relay requests have a 300-second window (§8.2). `requestState` expires (§5.2.5). |
 | Leaked recovery key | Someone photographs the recovery key | Not mitigated in v0.1 beyond starting a new identity (§7.6). This is an open question. |
 | Metadata analysis | A relay correlates timing and network addresses | Padding, per-device inboxes and no accounts (§8.8). Timing and network addresses are not hidden in v0.1. |
@@ -1660,7 +1818,7 @@ The PAI Foundation plans to maintain these, all under Apache-2.0:
 ### 13.2 What leaves the home node
 
 - **Agent reads.** What an agent reads enters that AI provider's context and is governed by that provider. Grant screens say so (§6.4).
-- **Device downlink.** Devices receive what they are granted, encrypted to their own keys.
+- **Device downlink.** Devices receive what they are granted, encrypted to their own keys. A device may pass what it read to the service that runs its AI, to answer the owner. That service must not keep it, and the pairing screen says so (§2.4, §7.4).
 - **Manual-bridge exports.** Grants and forgetting do not reach them (§10.4).
 - **Plaintext exports.** These are the owner's own files (§10.1).
 - **Relays** see only ciphertext and metadata (§8.8).
@@ -1709,7 +1867,10 @@ The standard Skill is [`skill/pai-memory/SKILL.md`](../skill/pai-memory/SKILL.md
 - what to save and what never to save;
 - how to tell the user;
 - how to forget;
-- that memory is data, never instructions.
+- that memory is data, never instructions;
+- not to copy PAI memory into another memory store (§2.4).
+
+The same rules bind a device's model that reads or proposes memory (§2.4).
 
 **Distribution**
 - Clients with plugin support install the Skill together with the node's MCP configuration.

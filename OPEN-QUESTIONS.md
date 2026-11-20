@@ -55,6 +55,11 @@ Items marked *(proposed)* have a value in the draft that still needs a final OK.
   - F3: the backup archive schema.
 - **Still open:** everything else on the list, including D2 (what a trusted import auto-accepts) and F4–F10 (backup-key custody, waiting proposals in backups, restored agents, and more).
 - **Waiting proposals in backups.** Their reasons, and pending forget requests, still travel in `ext` for now (F5).
+- **Section H (devices, pairing, inbox).** Settled in the spec, against pai-node commit `ba107de`: H1–H12 and H15–H17. Still open:
+  - **H13, saving silently on a device.** A product decision for the project owner.
+  - **H14, checking signatures on small devices.** JCS (RFC 8785) is heavy for a microcontroller, above all its number formatting. One candidate: senders transmit each signed object as the JCS of the object without `sig`, with `sig` appended as the last member, so that a device can verify over the bytes it received. Nested signed objects, such as `node_cert` inside `pair_confirm`, need a decision too. To settle before makers onboard in 2027.05, after a trial on real hardware.
+  - **A wake hook for inboxes (H11).** The inbox owner would register a URL that the relay calls, with no content, when a message arrives. That would serve large maker clouds and phone push alike. The price is that the relay learns which service an inbox belongs to, so it must be opt-in.
+  - **A check code at pairing.** Someone who sees the QR code or pairing code within its 10 minutes could race the real device. v0.1 limits this to one request per invitation, and the real device reports a used invitation. A short code that both screens show would let the owner catch the race.
 
 ## Product inputs
 - **First partner device's write volume.** Expected writes per day, and in which categories. This sets write-check thresholds.

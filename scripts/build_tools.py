@@ -51,7 +51,8 @@ REASONS = [
     "instruction_like", "payment", "prompt_injection", "secret",
     "stale", "owner_declined",
 ]
-FORGET_REASONS = ["own_memory", "forget_grant", "owner_confirmed", "needs_owner", "bulk_limit", "owner_declined"]
+FORGET_REASONS = ["own_memory", "forget_grant", "owner_confirmed", "needs_owner", "bulk_limit", "owner_declined", "queued"]
+SYNCED_AT = "Set only when a device bridge answers from its cache: the last time it fetched its inbox and found its downlink complete (spec 5.11)."
 ERROR_CODES = ["invalid_argument", "permission_denied", "not_found", "rate_limited", "node_locked", "internal"]
 
 LOCAL = {
@@ -170,6 +171,7 @@ TOOLS = [
                 "summary": {"type": "string", "maxLength": 4000, "description": "The included memories as short text, grouped by category."},
                 "items": {"type": "array", "items": m("agentView"), "maxItems": 50},
                 "more": {"type": "boolean", "description": "True if more memories were available than were included."},
+                "synced_at": d(m("timestamp"), SYNCED_AT),
             },
             "required": ["notice", "summary", "items", "more"],
             "additionalProperties": False,
@@ -203,6 +205,7 @@ TOOLS = [
                 "notice": loc("notice"),
                 "items": {"type": "array", "items": loc("searchHit"), "maxItems": 20},
                 "more": {"type": "boolean"},
+                "synced_at": d(m("timestamp"), SYNCED_AT),
             },
             "required": ["notice", "items", "more"],
             "additionalProperties": False,
@@ -229,13 +232,13 @@ TOOLS = [
             "oneOf": [
                 {
                     "type": "object",
-                    "properties": {"notice": loc("notice"), "memory": m("agentView")},
+                    "properties": {"notice": loc("notice"), "memory": m("agentView"), "synced_at": d(m("timestamp"), SYNCED_AT)},
                     "required": ["notice", "memory"],
                     "additionalProperties": False,
                 },
                 {
                     "type": "object",
-                    "properties": {"notice": loc("notice"), "proposal": loc("proposalStatus")},
+                    "properties": {"notice": loc("notice"), "proposal": loc("proposalStatus"), "synced_at": d(m("timestamp"), SYNCED_AT)},
                     "required": ["notice", "proposal"],
                     "additionalProperties": False,
                 },
@@ -271,19 +274,35 @@ TOOLS = [
             "additionalProperties": False,
         },
         "output": {
-            "type": "object",
-            "properties": {
-                "id": m("memoryId"),
-                "status": {"type": "string", "enum": ["accepted", "pending", "quarantined", "superseded", "rejected"]},
-                "reasons": {"type": "array", "items": loc("reasonCode"), "minItems": 1, "uniqueItems": True},
-                "message": {"type": "string", "maxLength": 300, "description": "One line the agent can pass on to the user."},
-                "sensitivity": m("sensitivity"),
-                "supersedes": m("memoryId"),
-                "conflicts_with": m("memoryId"),
-                "suggested_category": m("category"),
-            },
-            "required": ["id", "status", "reasons", "message"],
-            "additionalProperties": False,
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "id": m("memoryId"),
+                        "status": {"type": "string", "enum": ["accepted", "pending", "quarantined", "superseded", "rejected"]},
+                        "reasons": {"type": "array", "items": loc("reasonCode"), "minItems": 1, "uniqueItems": True},
+                        "message": {"type": "string", "maxLength": 300, "description": "One line the agent can pass on to the user."},
+                        "sensitivity": m("sensitivity"),
+                        "supersedes": m("memoryId"),
+                        "conflicts_with": m("memoryId"),
+                        "suggested_category": m("category"),
+                    },
+                    "required": ["id", "status", "reasons", "message"],
+                    "additionalProperties": False,
+                },
+                {
+                    "description": "From a device bridge, when the node has not answered within 10 seconds (spec 5.11).",
+                    "type": "object",
+                    "properties": {
+                        "status": {"const": "pending"},
+                        "reasons": {"type": "array", "items": {"const": "queued"}, "minItems": 1, "maxItems": 1},
+                        "message": {"type": "string", "maxLength": 300, "description": "One line the agent can pass on to the user."},
+                        "ref": dict(loc("messageId"), description="The uplink message that carries the proposal. The node's answer comes later."),
+                    },
+                    "required": ["status", "reasons", "message", "ref"],
+                    "additionalProperties": False,
+                },
+            ]
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
     },
@@ -436,6 +455,11 @@ def inbox_schema():
     """schemas/inbox.schema.json (spec 8.4): stream messages plus the chapter 7 objects."""
     propose_in = deref(tool("memory_propose")["input"], "memory.schema.json")
     forget_in = deref(tool("memory_forget")["input"], "memory.schema.json")
+    # A node's answer is never 'queued': that result exists only between a device bridge and its agent (spec 5.11).
+    node_propose = tool("memory_propose")["output"]["oneOf"][0]
+    node_forget = copy.deepcopy(tool("memory_forget")["output"])
+    node_forget["properties"]["reasons"] = {"type": "array", "minItems": 1, "uniqueItems": True,
+                                            "items": {"type": "string", "enum": [r for r in FORGET_REASONS if r != "queued"]}}
     i = lambda name: {"$ref": "identity.schema.json#/$defs/" + name}
     g = lambda name: {"$ref": "grant.schema.json#/$defs/" + name}
     obj = lambda props, req: {"type": "object", "properties": props, "required": req, "additionalProperties": False}
@@ -447,7 +471,7 @@ def inbox_schema():
         "result": obj({
             "ref": {"$ref": "tool.local#/$defs/messageId"},
             "results": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"oneOf": [
-                tool("memory_propose")["output"], tool("memory_forget")["output"], loc("toolError")]}},
+                node_propose, node_forget, loc("toolError")]}},
         }, ["ref", "results"]),
         "upsert": obj({"memories": {"type": "array", "items": m("agentView"), "minItems": 1}}, ["memories"]),
         "tombstone": obj({"ids": {"type": "array", "items": m("memoryId"), "minItems": 1, "uniqueItems": True}}, ["ids"]),
