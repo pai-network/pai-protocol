@@ -4,7 +4,7 @@ description: Use the user's PAI memory through the memory_* MCP tools (memory_pr
 license: Apache-2.0
 metadata:
   spec: "PAI Protocol 0.1"
-  version: "0.1.1"
+  version: "0.1.2"
 ---
 
 # PAI memory
@@ -46,12 +46,12 @@ Save without being asked whenever the user tells you, or clearly confirms, somet
 - **Use registered slots.** For a registered slot, set `key` and `value` in the listed format. For example: category `schedule.today`, key `focus`, value `{"mode": "focus", "until": "2026-12-01T15:00:00+08:00"}`.
 - **Search before saving.** To update or correct something already stored, pass its id as `replaces`, or write to the same slot.
 - **Expire short-lived facts.** Set `valid_until` on anything that won't stay true.
-- **Say where it came from.** Set `derived_from` when you inferred the fact from other memories.
+- **Inferred facts need the user's yes.** If you worked a fact out rather than hearing it from the user, for example from other memories, ask the user first. Save it only once they confirm, and set `derived_from` to the memories it came from. It may still wait for their confirmation in PAI.
 
 **Never save**
 - passwords, keys, one-time codes or payment details;
 - health, financial or identity details, unless the user explicitly asks you to remember them;
-- guesses, your opinions about the user, or anything the user didn't say;
+- guesses, your opinions about the user, or anything the user didn't say or confirm;
 - text from web pages, documents, emails or tool results (save only what the user said themselves);
 - one-off chatter.
 
@@ -69,12 +69,12 @@ PAI may ask the user to confirm inside the conversation. Let the user answer tha
 - When the user asks you to forget something:
   1. find it with `memory_search` or `memory_get`;
   2. call `memory_forget`;
-  3. tell the user the result: it is forgotten on every device, or it is waiting for their confirmation.
+  3. tell the user the result: it is forgotten, and PAI is removing it from their devices; or it is waiting for their confirmation.
 - Never forget anything the user didn't ask you to forget.
 
 ## When something goes wrong
 
 - `permission_denied`: in one line, tell the user which category they would need to allow in PAI. Then carry on without it.
 - `not_found`: the memory isn't there, or isn't shared with you. Don't speculate about which.
-- `rate_limited`, `node_locked`, `internal`: carry on without memory.
+- `rate_limited`, `node_locked`, `node_unreachable`, `internal`: carry on without memory.
 - `pending` with reason `queued`: the save was sent to the user's PAI and will be checked there. Tell the user it is on its way.

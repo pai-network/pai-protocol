@@ -103,7 +103,7 @@ OWNER = {
   "content": "The user is focusing on the pitch deck and does not want to be disturbed before 15:00.",
   "value": {"mode": "focus", "until": "2026-12-01T15:00:00+08:00"}, "lang": "en",
   "valid_until": "2026-12-01T15:00:00+08:00", "confidence": 0.9, "observed_at": "2026-12-01T07:58:00+08:00",
-  "source": {"kind": "device", "id": "dev_01JD8JZ4M2", "name": "AI glasses"},
+  "source": {"kind": "device", "id": "dev_01JD8JZ4M2P6Q8R0S2T4V6W8X0", "name": "AI glasses"},
   "sensitivity": "low", "status": "accepted", "confirmed": False, "version": 1,
   "created_at": "2026-12-01T07:58:02+08:00", "updated_at": "2026-12-01T07:58:02+08:00"}
 AGENT = {k: OWNER[k] for k in ["id","category","key","content","value","lang","valid_until","confidence","observed_at","sensitivity","confirmed","updated_at"]}
@@ -202,7 +202,7 @@ results += [
   check("propose output: misfiled", o("memory_propose"), {"id": MID, "status": "pending", "reasons": ["sensitive_content"], "suggested_category": "health.medical", "sensitivity": "restricted", "message": "Waiting for the user: this looks like health information."}, True),
   check("propose output: unknown status", o("memory_propose"), {"id": MID, "status": "maybe", "reasons": ["within_grant"], "message": "x"}, False),
   check("propose output: unknown reason", o("memory_propose"), {"id": MID, "status": "accepted", "reasons": ["vibes"], "message": "x"}, False),
-  check("forget output", o("memory_forget"), {"id": MID, "status": "forgotten", "reasons": ["own_memory"], "message": "Forgotten on every device.", "devices_notified": 3}, True),
+  check("forget output", o("memory_forget"), {"id": MID, "status": "forgotten", "reasons": ["own_memory"], "message": "Forgotten. Removing it from 3 devices.", "devices_notified": 3}, True),
   check("forget output: waits for owner", o("memory_forget"), {"id": MID, "status": "pending", "reasons": ["needs_owner"], "message": "The user will be asked to confirm."}, True),
   check("H17: propose output queued by a bridge", o("memory_propose"), {"status": "pending", "reasons": ["queued"], "message": "Sent to your PAI. It will be checked there.", "ref": "msg_" + "P" * 26}, True),
   check("H17: queued proposal without ref", o("memory_propose"), {"status": "pending", "reasons": ["queued"], "message": "x"}, False),
@@ -341,8 +341,10 @@ results += [
   check("export: export with grants", EX, {"format": "pai-export", "v": "0.1", "exported_at": TS, "memories": [], "grants": [GRANT]}, False),
   check("export: sealed export", EX, {"format": "pai-export-sealed", "v": "0.1", "kdf": {"alg": "argon2id13", "salt": "s" * 22, "opslimit": 3, "memlimit": 268435456}, "nonce": "n" * 32, "ct": "c" * 400}, True),
   check("export: sealed export with weak memlimit", EX, {"format": "pai-export-sealed", "v": "0.1", "kdf": {"alg": "argon2id13", "salt": "s" * 22, "opslimit": 3, "memlimit": 1024}, "nonce": "n" * 32, "ct": "c" * 400}, False),
-  check("export: backup header", EX, {"format": "pai-backup", "v": "0.1", "fp": "8K2QX4N6R8T1W3Y5", "created_at": TS}, True),
-  check("export: backup header with bad fingerprint", EX, {"format": "pai-backup", "v": "0.1", "fp": "short", "created_at": TS}, False),
+  check("export: backup header", EX, {"format": "pai-backup", "v": "0.1", "fp": "8K2QX4N6R8T1W3Y5", "seq": 1796081400, "seq_sig": SIG, "created_at": TS}, True),
+  check("10.3: backup header without seq_sig", EX, {"format": "pai-backup", "v": "0.1", "fp": "8K2QX4N6R8T1W3Y5", "seq": 1796081400, "created_at": TS}, False),
+  check("7.2: backup header without the certificate seq", EX, {"format": "pai-backup", "v": "0.1", "fp": "8K2QX4N6R8T1W3Y5", "seq_sig": SIG, "created_at": TS}, False),
+  check("export: backup header with bad fingerprint", EX, {"format": "pai-backup", "v": "0.1", "fp": "short", "seq": 1796081400, "seq_sig": SIG, "created_at": TS}, False),
 ]
 
 # ---- Backup archive (10.3) and tool output roots (5.2.3) ----
@@ -358,7 +360,7 @@ print()
 results += [
   check("A1: every tool output schema has an object root", R, OWNER, True) and all(t["outputSchema"].get("type") == "object" for t in TOOLS.values()),
   check("archive: full example", BA, ARCH, True),
-  check("archive: no node certificate yet", BA, x(ARCH, node_cert=None, streams=[]), True),
+  check("7.2: archive without a node certificate", BA, x(ARCH, node_cert=None, streams=[]), False),
   check("archive: node_cert missing", BA, x(ARCH, node_cert=...), False),
   check("archive: agent with a public key", BA, x(ARCH, principals=[{"id": "agt_" + ulid("A"), "kind": "agent", "name": "x", "sign_pk": PK, "created_at": TS}]), False),
   check("archive: device without inbox", BA, x(ARCH, principals=[{"id": DEV, "kind": "device", "name": "x", "device_category": "ai_glasses", "sign_pk": PK, "enc_pk": PK2, "created_at": TS}]), False),
@@ -366,6 +368,33 @@ results += [
   check("archive: implementation data outside ext", BA, x(ARCH, node_state={}), False),
   check("archive: bad ext key", BA, x(ARCH, ext={"Pai Node!": {}}), False),
   check("archive: audit entry with content", BA, x(ARCH, audit=[{"at": TS, "principal": "user", "action": "memory_propose", "memory_ids": [], "outcome": "accepted", "content": "x"}]), False),
+]
+
+# ---- 2026-11-23 logic fixes: auto-accept, inference, pairing ceilings, answers, freshness ----
+print()
+results += [
+  check("C1: pending above the grant's auto-accept level", o("memory_propose"), {"id": MID, "status": "pending", "reasons": ["above_auto_accept"], "message": "Waiting for the user to confirm."}, True),
+  check("gap 3: pending because inferred from another source", o("memory_propose"), {"id": MID, "status": "pending", "reasons": ["derived"], "message": "Waiting for the user to confirm."}, True),
+  check("gap 3: proposal status may carry derived", o("memory_get"), {"notice": NOTICE, "proposal": {"id": MID, "status": "pending", "reasons": ["derived", "high_sensitivity"]}}, True),
+  check("bridge error: node_unreachable", o("memory_search"), {"error": {"code": "node_unreachable", "message": "Your PAI could not be reached for 7 days."}}, True),
+  check("grant summary with no end", o("memory_categories"), {"grants": [{"category": "preference.*", "actions": ["read"], "max_sensitivity": "medium", "expires_at": None}], "taxonomy": []}, True),
+  check("pairing request asking for a high ceiling", ID, x(REQ, requested=[{"category": "place.home", "actions": ["read"], "max_sensitivity": "high"}]), True),
+  check("pairing request asking for an unknown ceiling", ID, x(REQ, requested=[{"category": "place.home", "actions": ["read"], "max_sensitivity": "secret"}]), False),
+  check("pairing request asking for auto-accept", ID, x(REQ, requested=[{"category": "place.home", "actions": ["propose"], "auto_accept_up_to": "high"}]), False),
+  check("confirmation with a grant that never ends", ID, x(CONFIRM, grants=[{"category": "schedule.*", "actions": ["read"], "max_sensitivity": "medium", "expires_at": None}]), True),
+  check("node certificate with a clock-based seq", ID, x(CERT, seq=1796081400), True),
+  check("H24: checkpoint", IB, msg("checkpoint", {}, frm="node", to=DEV), True),
+  check("H24: checkpoint with a body", IB, msg("checkpoint", {"seq": 3}, frm="node", to=DEV), False),
+  check("H24: checkpoint sent by a device", IB, msg("checkpoint", {}), False),
+  check("archive: stream with stored answers", BA, x(ARCH, streams=[{"principal": DEV, "uplink_last": 41, "downlink_last": 12, "downlink_acked": 10,
+        "answered": [{"ref": "msg_" + ulid("Q"), "answered_at": TS, "results": [PROPOSE_OK]}]}]), True),
+  check("10.3: archive device with its signed key updates", BA, x(ARCH, principals=[ARCH["principals"][0], dict(ARCH["principals"][1], key_updates=[{"type": "key_update", "v": "0.1", "device_id": DEV, "sign_pk": PK2, "enc_pk": PK, "inbox": "ibx_" + ulid("R"), "issued_at": TS, "sig_old": SIG, "sig_new": SIG}])]), True),
+  check("7.6: archive device waiting for its unpaired ack", BA, x(ARCH, principals=[ARCH["principals"][0], dict(ARCH["principals"][1], unpaired_at=TS)]), True),
+  check("8.4: seq at 2^53 is refused", IB, msg("ack", {"up_to": 1}, seq=2 ** 53), False),
+  check("8.4: ack up_to at 2^53 is refused", IB, msg("ack", {"up_to": 2 ** 53}), False),
+  check("7.3: certificate seq at 2^53 is refused", ID, x(CERT, seq=2 ** 53), False),
+  check("archive: stored answer without ref", BA, x(ARCH, streams=[{"principal": DEV, "uplink_last": 41, "downlink_last": 12, "downlink_acked": 10,
+        "answered": [{"answered_at": TS, "results": [PROPOSE_OK]}]}]), False),
 ]
 
 # ---- Crypto vectors (7.2, 8.2, 10.1, 10.3): everything the standard library can compute ----
@@ -380,7 +409,7 @@ def b32dec(text):
     bits = "".join(f"{B32.index(ch):05b}" for ch in t)
     return bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits) - len(bits) % 8, 8))
 def gh(data, n): return hashlib.blake2b(data, digest_size=n).digest()
-def kdf(sub, key): return hashlib.blake2b(b"", digest_size=32, key=key, salt=struct.pack("<Q", sub) + bytes(8), person=b"PAIRECOV" + bytes(8)).digest()
+def kdf(sub, key, ctx=b"PAIRECOV"): return hashlib.blake2b(b"", digest_size=32, key=key, salt=struct.pack("<Q", sub) + bytes(8), person=ctx + bytes(8)).digest()
 def unb64u(t): return base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
 if VEC.exists():
     vec = json.loads(VEC.read_text())
@@ -412,7 +441,7 @@ if VEC.exists():
       ("F1: master = BLAKE2b-256 over the 20 bytes", master.hex() == rk["master_hex"]),
       ("F1: master is not computed over the characters", gh(rk["recovery_key_shown"].replace("-", "").encode(), 32).hex() != rk["master_hex"]),
       ("F1: identity seed = crypto_kdf subkey 1", kdf(1, master).hex() == rk["identity_seed_hex"]),
-      ("F1: backup key = crypto_kdf subkey 2", kdf(2, master).hex() == rk["backup_key_hex"]),
+      ("F1: backup root = crypto_kdf subkey 2", kdf(2, master).hex() == rk["backup_root_hex"]),
       ("F1: fingerprint and user id from the public key", fp == rk["fingerprint"] and rk["user_id"] == "usr_" + fp),
       ("F1: public key encodings agree", unb64u(rk["identity_public_key_b64u"]) == pk),
       ("H8: drop root parameters (Argon2id, opslimit 3, 2 MiB, fixed salt)", dr["pwhash"] == {"alg": "argon2id13", "salt": "PAI-DROP-SALT-01", "opslimit": 3, "memlimit": 2097152} and len(dr["pwhash"]["salt"].encode()) == 16 and len(root) == 32),
@@ -431,7 +460,10 @@ if VEC.exists():
       ("D1: sealed export nonce, salt, AD and ciphertext length", sx["file"]["nonce"] == base64.urlsafe_b64encode(bytes.fromhex(sx["nonce_hex"])).decode().rstrip("=") and unb64u(sx["file"]["kdf"]["salt"]).hex() == sx["salt_hex"] and sx["additional_data"] == "pai-export-sealed/0.1" and len(unb64u(sx["file"]["ct"])) == len(sx["plaintext"].encode()) + 16),
       ("F2: backup starts with the header line and a newline", f[:nl].decode() == bk["header_line"] and not errors(resolve("export.schema.json#/$defs/backupHeader", "export.schema.json")[0], header, "export.schema.json")),
       ("F2: chunks are length-prefixed and end exactly at the end of the file", final_ok),
-      ("F2: backup key matches the recovery key vector", bk["backup_key_hex"] == rk["backup_key_hex"]),
+      ("7.2: backup key = crypto_kdf(subkey id = certificate seq, PAIBACKP, backup root)", kdf(bk["seq"], bytes.fromhex(rk["backup_root_hex"]), b"PAIBACKP").hex() == bk["backup_key_hex"]),
+      ("7.2: a different certificate seq gives a different backup key", kdf(bk["seq"] + 1, bytes.fromhex(rk["backup_root_hex"]), b"PAIBACKP").hex() != bk["backup_key_hex"]),
+      ("10.3: seq_sig signs PAI-BACKUP-SEQ/0.1, fp and seq (Ed25519 itself is checked with libsodium)", bk["seq_sig_message"] == "PAI-BACKUP-SEQ/0.1\n" + header["fp"] + "\n" + str(header["seq"]) and len(unb64u(header["seq_sig"])) == 64),
+      ("10.3: header seq, archive certificate seq and vector seq agree", header["seq"] == bk["seq"] == bk["archive"]["node_cert"]["seq"] and bk["archive"]["node_cert"]["identity_pk"] == rk["identity_public_key_b64u"]),
       ("F3: archive is schema-valid and matches its header", not errors(resolve("backup-archive.schema.json", "backup-archive.schema.json")[0], bk["archive"], "backup-archive.schema.json") and bk["archive"]["created_at"] == header["created_at"] and bk["archive"]["user_id"] == "usr_" + header["fp"]),
     ]
     for label, ok in vector_checks:

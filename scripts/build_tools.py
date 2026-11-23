@@ -46,14 +46,15 @@ def d(schema, text):
 
 REASONS = [
     "within_grant", "owner_rule", "owner_confirmed", "updated_own", "duplicate",
-    "high_sensitivity", "restricted_category", "sensitive_content", "conflict",
-    "confirmed_memory", "owner_review",
+    "high_sensitivity", "restricted_category", "above_auto_accept", "sensitive_content", "derived",
+    "conflict", "confirmed_memory", "owner_review",
     "instruction_like", "payment", "prompt_injection", "secret",
     "stale", "owner_declined",
 ]
 FORGET_REASONS = ["own_memory", "forget_grant", "owner_confirmed", "needs_owner", "bulk_limit", "owner_declined", "queued"]
 SYNCED_AT = "Set only when a device bridge answers from its cache: the last time it fetched its inbox and found its downlink complete (spec 5.11)."
-ERROR_CODES = ["invalid_argument", "permission_denied", "not_found", "rate_limited", "node_locked", "internal"]
+MAX_SAFE = 2 ** 53 - 1  # seq and other counters stay below 2^53 (spec 8.4)
+ERROR_CODES = ["invalid_argument", "permission_denied", "not_found", "rate_limited", "node_locked", "node_unreachable", "internal"]
 
 LOCAL = {
     "notice": {"const": NOTICE},
@@ -126,7 +127,7 @@ LOCAL = {
             "actions": {"type": "array", "items": {"type": "string", "enum": ["read", "propose", "forget"]}, "minItems": 1, "uniqueItems": True},
             "max_sensitivity": m("sensitivity"),
             "auto_accept": {"type": "boolean", "description": "True if this client's proposals in this category are accepted without asking the user."},
-            "expires_at": m("timestamp"),
+            "expires_at": {"$ref": "grant.schema.json#/properties/expires_at", "description": "When the grant ends, or null for no end."},
         },
         "required": ["category", "actions", "max_sensitivity"],
         "additionalProperties": False,
@@ -267,7 +268,7 @@ TOOLS = [
                 "valid_until": d(m("timestamp"), "When this stops being true, e.g. the end of today's plan. RFC 3339 with offset."),
                 "confidence": d(m("confidence"), "Your own estimate, from 0 to 1."),
                 "observed_at": d(m("timestamp"), "When this was observed, if earlier than now. RFC 3339 with offset."),
-                "derived_from": d(m("derivedFrom"), "Ids of memories this one was inferred from."),
+                "derived_from": d(m("derivedFrom"), "Ids of memories this one was inferred from. Save an inferred fact only after the user confirms it."),
                 "replaces": dict(m("memoryId"), description="Id of the memory this proposal corrects or updates."),
             },
             "required": ["category", "content"],
@@ -310,7 +311,8 @@ TOOLS = [
         "name": "memory_forget",
         "title": "Forget a memory",
         "description": (
-            "Forget a memory on every device, by id or by slot (which forgets the slot's whole history). Use it when "
+            "Forget a memory, by id or by slot (which forgets the slot's whole history), and have it removed from every "
+            "device that holds a copy. Use it when "
             "the user asks you to forget something. Give exactly one of id or slot. Memories this client wrote are "
             "forgotten at once; others may need the user's confirmation."
         ),
@@ -466,7 +468,7 @@ def inbox_schema():
     bodies = {
         "propose": obj({"proposals": {"type": "array", "items": propose_in, "minItems": 1, "maxItems": 20}}, ["proposals"]),
         "forget": forget_in,
-        "ack": obj({"up_to": {"type": "integer", "minimum": 0}}, ["up_to"]),
+        "ack": obj({"up_to": {"type": "integer", "minimum": 0, "maximum": MAX_SAFE}}, ["up_to"]),
         "resync": {"type": "object", "additionalProperties": False},
         "result": obj({
             "ref": {"$ref": "tool.local#/$defs/messageId"},
@@ -480,6 +482,7 @@ def inbox_schema():
         "snapshot": obj({"part": {"type": "integer", "minimum": 1}, "parts": {"type": "integer", "minimum": 1},
                          "grants": {"type": "array", "items": i("grantedAccess")},
                          "memories": {"type": "array", "items": m("agentView")}}, ["part", "parts", "grants", "memories"]),
+        "checkpoint": {"type": "object", "additionalProperties": False},
         "unpaired": {"type": "object", "additionalProperties": False},
     }
     uplink = ["propose", "forget", "ack", "resync"]
@@ -493,7 +496,7 @@ def inbox_schema():
             "from": endpoint,
             "to": endpoint,
             "id": {"$ref": "tool.local#/$defs/messageId"},
-            "seq": {"type": "integer", "minimum": 1},
+            "seq": {"type": "integer", "minimum": 1, "maximum": MAX_SAFE},
             "sent_at": m("timestamp"),
             "body": {"type": "object"},
             "sig": i("signature"),

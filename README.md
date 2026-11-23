@@ -39,7 +39,7 @@ One memory layer for AI hardware from every maker. The user owns it, and any AI 
 | `memory_search` | Read: search memory |
 | `memory_get` | Read: fetch one memory |
 | `memory_propose` | Propose a new or updated memory |
-| `memory_forget` | Forget a memory, on every device |
+| `memory_forget` | Forget a memory, and remove it from every device |
 | `memory_categories` | Scope: list the categories this client may read and write |
 
 Chapter 5 of the spec defines their inputs, outputs and errors.
