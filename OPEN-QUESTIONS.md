@@ -39,7 +39,6 @@ Items marked *(proposed)* have a value in the draft that still needs a final OK.
 - **Clients without Skill support.** Are rules in tool descriptions enough? Needs beta data.
 
 ## Versioning and conformance (chapters 11–12)
-- **PAI domain.** `_meta` keys in MCP discovery need a reverse-DNS namespace that PAI controls. The draft uses `com.example.pai/protocol` as a placeholder (§11.1).
 - **Maker id registration.** The format, the process through the foundation, and dispute handling (§4.5, §11.5).
 - **Behavior test harness.** The access, forgetting, inbox, pairing and portability tests (§12.2) need a harness. It should ship with the reference node and relay.
 - **Full node certification.** Not possible until the tunnel is specified.
@@ -73,5 +72,3 @@ Items marked *(proposed)* have a value in the draft that still needs a final OK.
 ## Product inputs
 - **First partner device's write volume.** Expected writes per day, and in which categories. This sets write-check thresholds.
 
-## Repository
-- **LICENSE file.** Add the full Apache-2.0 text.

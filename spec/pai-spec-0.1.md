@@ -1819,7 +1819,7 @@ For memories without a key, nodes SHOULD also detect near-duplicates, including 
 
 - This specification is version `0.1`. Every inbox object (§8.4), every chapter 7 object, and every export, backup header and backup archive carries `"v": "0.1"`. Memories, grants and tool results do not: they travel inside something that does, or over MCP, which announces the version itself (below).
 - The six tool names are fixed. They do not change between versions.
-- **Announcing support.** In its MCP `server/discover` result, a home node announces PAI support in `_meta`. The key is `<reverse-DNS of the PAI domain>/protocol`; until the domain is chosen, this draft uses `com.example.pai/protocol`. The value looks like this:
+- **Announcing support.** In its MCP `server/discover` result, a home node announces PAI support in `_meta`. The key is `net.painetwork/protocol`, the reverse-DNS form of `painetwork.net`, the domain PAI controls. The value looks like this:
 
   ```json
   { "version": "0.1", "profiles": ["core"] }
