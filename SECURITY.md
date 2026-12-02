@@ -25,7 +25,7 @@ We will confirm that we received it, keep you informed while we work on a change
 - The specification: the memory object, categories and sensitivity, the six MCP tools, grants, identity and pairing, the encrypted inbox and relay, write validation, export and backups.
 - The JSON Schemas, the tool definitions, the standard Skill and the conformance data in this repository.
 
-Bugs in a particular implementation belong to that implementation. For the reference home node, relay and device SDKs, report to the [pai-node repository](https://github.com/paiteam07/pai-node). If you are not sure, report it here.
+Bugs in a particular implementation belong to that implementation. For the reference home node, relay and device SDKs, report to the [pai-node repository](https://github.com/pai-network/pai-node). If you are not sure, report it here.
 
 ## Versions
 
