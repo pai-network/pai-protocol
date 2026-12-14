@@ -1,0 +1,36 @@
+# Runs the repository's own checks on every push and pull request.
+# Both scripts use the Python standard library only, so nothing is installed.
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Python version
+        run: python3 --version
+
+      - name: Schema self-tests, write-validation corpus and crypto vectors
+        run: python3 scripts/check_schemas.py schemas
+
+      - name: Generated tool definitions and inbox schema are up to date
+        run: |
+          python3 scripts/build_tools.py
+          changed="$(git status --porcelain -- schemas)"
+          if [ -n "$changed" ]; then
+            echo "Run python3 scripts/build_tools.py and commit the result. Changed:"
+            echo "$changed"
+            git diff -- schemas
+            exit 1
+          fi
