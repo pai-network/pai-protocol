@@ -26,6 +26,9 @@ Items marked *(proposed)* have a value in the draft that still needs a final OK.
 ## Write validation (chapter 9)
 - **Baseline detector lists.** The exact phrase lists and patterns for the risk rules and the sensitivity classifier, in English and Chinese, are to be published with the conformance corpus (chapter 12). Should other languages be required in v0.1?
 
+## Export and import (chapter 10)
+- **`derived_from` and sensitivity on import.** An export holds each memory in the owner view, `derived_from` and `sensitivity` included (§10.1). §10.2 does not say what becomes of `derived_from`, whose ids belong to the old node. The import sets sensitivity afresh in check 4 (§9.5), and inheritance counts only listed memories the importer can read (§3.2). So a memory whose sensitivity was raised by a memory that is not in the file, for example one forgotten since (§3.5), comes back lower than it was. The Portability test expects the same sensitivity (§12.2). The reference node avoids this on a trusted import by keeping the sensitivity recorded in the file as a floor. It points `derived_from` at the new ids of memories from the same file that it has already accepted, and drops the rest. A rule like that in §10.2 would settle it.
+
 ## Remote access (Full profile)
 - **Tunnel specification.** How the relay tunnels remote MCP connections to a home node without terminating TLS. v0.1 names the path but doesn't specify it.
 - **Certificates for tunneled nodes.** A tunneled node needs a publicly trusted certificate that the relay cannot obtain for itself. Options: ACME DNS-01 plus Certificate Transparency monitoring by the node, and a Public Suffix List entry for the relay domain (to avoid per-domain issuance limits).
@@ -48,11 +51,10 @@ Items marked *(proposed)* have a value in the draft that still needs a final OK.
 
 ## From the reference node
 The reference node lists its questions about this spec in [`SPEC-QUESTIONS.md`](https://github.com/pai-network/pai-node/blob/main/SPEC-QUESTIONS.md), and marks there the ones the spec has settled. These are still open:
-- **Sections A to G and I:** every item that list does not mark as settled, except D3 (settled by §12.2) and F10 (settled by the `settings` row in §10.3). Among them:
+- **Sections A to G and I:** everything that list does not mark as settled, including the open parts of items it marks as settled in part. Among them:
   - C4: what "says the same thing" means;
+  - C17: whether `observed_at` should be required in the owner view (§3.1), and whether tier 2 of `memory_profile` includes paths below `schedule.today` (§5.3);
   - F5: waiting proposals in backups. Their reasons, and pending forget requests, still travel in `ext` for now.
-
-  That list marks C17 as settled, but only its point on `devices_notified` is. Its other two points are still open: whether `observed_at` should be required in the owner view (§3.1), and whether tier 2 of `memory_profile` includes paths below `schedule.today` (§5.3).
 - **Section H (devices, pairing, inbox):** H18 (the default relay's address, above), H21, H22, H23, H26, H28 and H30, and the three below.
   - **H14, checking signatures on small devices.** JCS (RFC 8785) is heavy for a microcontroller, above all its number formatting. One candidate: senders transmit each signed object as the JCS of the object without `sig`, with `sig` appended as the last member, so that a device can verify over the bytes it received. Nested signed objects, such as `node_cert` inside `pair_confirm`, need a decision too. To settle before makers onboard in 2027.05, after a trial on real hardware.
   - **A wake hook for inboxes,** proposed with H11 (H11 itself is settled). The inbox owner would register a URL that the relay calls, with no content, when a message arrives. That would serve large maker clouds and phone push alike. The price is that the relay learns which service an inbox belongs to, so it must be opt-in.
